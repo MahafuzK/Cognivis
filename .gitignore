@@ -1,0 +1,20 @@
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Environment variables and API keys
+.env
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Raw customer datasets
+# Customer datasets
+data/raw/
+data/processed/
+
+# Generated files
+.DS_Store

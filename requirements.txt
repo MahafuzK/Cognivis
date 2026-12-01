@@ -1,0 +1,33 @@
+
+# Data processing
+pandas
+numpy
+openpyxl
+
+# Data visualization
+matplotlib
+seaborn
+plotly
+
+# Machine Learning
+scikit-learn
+xgboost
+imbalanced-learn
+
+# Explainable AI
+shap
+
+# Backend
+fastapi
+uvicorn
+python-multipart
+
+# Frontend
+streamlit
+
+# OpenAI integration
+openai
+
+# Utilities
+joblib
+python-dotenv
