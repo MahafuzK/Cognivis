@@ -6,6 +6,7 @@ import plotly.express as px
 from src.ml.engine import run_classification
 from src.ml.explainer import generate_shap_explanations
 
+
 def render_ml_workspace(cleaned_df):
     """Render model training, evaluation and customer predictions."""
 
@@ -28,7 +29,6 @@ def render_ml_workspace(cleaned_df):
     ]
 
     if not binary_target_columns:
-
         st.warning(
             "No binary target column was found. "
             "Select a target with two classes."
@@ -76,16 +76,18 @@ def render_ml_workspace(cleaned_df):
     # 3. MODEL SELECTION
     # --------------------------------------------------
 
+    model_options = [
+        "logistic_regression",
+        "decision_tree",
+        "random_forest",
+        "xgboost",
+        "svm"
+    ]
+
     selected_models = st.multiselect(
         "Select models to train",
-        options=[
-            "logistic_regression",
-            "random_forest"
-        ],
-        default=[
-            "logistic_regression",
-            "random_forest"
-        ],
+        options=model_options,
+        default=model_options,
         format_func=lambda name: name.replace(
             "_", " "
         ).title(),
@@ -130,6 +132,9 @@ def render_ml_workspace(cleaned_df):
 
                 st.session_state["ml_results"] = ml_results
 
+                # Clear old SHAP explanation after retraining
+                st.session_state.pop("shap_results", None)
+
                 st.success(
                     "Models trained and evaluated successfully!"
                 )
@@ -161,6 +166,57 @@ def render_ml_workspace(cleaned_df):
 
     st.divider()
     st.subheader("Model Performance")
+
+    # --------------------------------------------------
+    # 5A. MODEL COMPARISON WITH CROSS-VALIDATION
+    # --------------------------------------------------
+
+    comparison_rows = []
+
+    for model_name, model_result in ml_results["models"].items():
+
+        metrics = model_result["metrics"]
+        cv = model_result["cross_validation"]
+
+        comparison_rows.append({
+            "Model": model_name.replace(
+                "_", " "
+            ).title(),
+
+            "Test Accuracy": metrics["accuracy"],
+
+            "CV Accuracy": cv["accuracy"]["mean"],
+            "CV Precision": cv["precision"]["mean"],
+            "CV Recall": cv["recall"]["mean"],
+            "CV F1-score": cv["f1"]["mean"],
+            "CV ROC-AUC": cv["roc_auc"]["mean"]
+        })
+
+    comparison_df = pd.DataFrame(comparison_rows)
+
+    st.write("### Model Comparison")
+
+    st.caption(
+        "CV = 5-fold cross-validation. "
+        "Scores are averages across five validation folds."
+    )
+
+    st.dataframe(
+        comparison_df.style.format({
+            "Test Accuracy": "{:.2%}",
+            "CV Accuracy": "{:.2%}",
+            "CV Precision": "{:.2%}",
+            "CV Recall": "{:.2%}",
+            "CV F1-score": "{:.2%}",
+            "CV ROC-AUC": "{:.3f}"
+        }),
+        use_container_width=True,
+        hide_index=True
+    )
+
+    # --------------------------------------------------
+    # 5B. INDIVIDUAL MODEL RESULTS
+    # --------------------------------------------------
 
     for model_name, model_result in ml_results["models"].items():
 
@@ -339,7 +395,9 @@ def render_ml_workspace(cleaned_df):
     # 9. DOWNLOAD CUSTOMER PREDICTIONS
     # --------------------------------------------------
 
-    csv_data = filtered_df.to_csv(index=False).encode("utf-8")
+    csv_data = filtered_df.to_csv(
+        index=False
+    ).encode("utf-8")
 
     st.download_button(
         label="Download Customer Predictions CSV",
@@ -348,14 +406,13 @@ def render_ml_workspace(cleaned_df):
         mime="text/csv"
     )
 
-
     # --------------------------------------------------
     # 10. SHAP EXPLAINABILITY
     # --------------------------------------------------
 
     st.divider()
     st.header("Why Are Customers at Risk?")
-    
+
     st.write(
         "Understand which customer attributes influence "
         "the model's churn predictions using SHAP."
@@ -382,6 +439,7 @@ def render_ml_workspace(cleaned_df):
     ):
 
         try:
+
             with st.spinner(
                 "Calculating feature contributions..."
             ):
@@ -390,7 +448,9 @@ def render_ml_workspace(cleaned_df):
                 final_model = model_result["final_model"]
 
                 # Recover the original input features
-                X = cleaned_df[ml_results["features"]].copy()
+                X = cleaned_df[
+                    ml_results["features"]
+                ].copy()
 
                 shap_results = generate_shap_explanations(
                     model=final_model,
@@ -405,6 +465,7 @@ def render_ml_workspace(cleaned_df):
                 }
 
         except Exception as error:
+
             st.error(
                 f"Unable to generate SHAP explanation: {error}"
             )
