@@ -17,6 +17,7 @@ from frontend.components.ml_training import render_ml_training
 from frontend.components.customer_predictions import render_customer_predictions
 from frontend.components.explainability import render_explainability
 from frontend.components.recommendations import render_recommendations
+from frontend.components.segmentation import render_segmentation
 
 
 # --------------------------------------------------
@@ -210,7 +211,23 @@ def recommendations_page():
 
 
 # --------------------------------------------------
-# 11. SIDEBAR BRANDING
+# 11. CUSTOMER SEGMENTATION
+# --------------------------------------------------
+
+def segmentation_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_segmentation(
+        result["cleaned_dataframe"]
+    )
+
+
+# --------------------------------------------------
+# 12. SIDEBAR BRANDING
 # --------------------------------------------------
 
 with st.sidebar:
@@ -229,7 +246,7 @@ with st.sidebar:
 
 
 # --------------------------------------------------
-# 12. MULTI-PAGE NAVIGATION
+# 13. MULTI-PAGE NAVIGATION
 # --------------------------------------------------
 
 pages = {
@@ -285,6 +302,12 @@ pages = {
             recommendations_page,
             title="Business Recommendations",
             icon=":material/lightbulb:"
+        ),
+
+        st.Page(
+            segmentation_page,
+            title="Customer Segmentation",
+            icon=":material/group_work:"
         )
 
     ]
@@ -293,7 +316,7 @@ pages = {
 
 
 # --------------------------------------------------
-# 13. RUN APPLICATION
+# 14. RUN APPLICATION
 # --------------------------------------------------
 
 navigation = st.navigation(pages)
