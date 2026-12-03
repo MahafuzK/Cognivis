@@ -19,6 +19,9 @@ from frontend.components.explainability import render_explainability
 from frontend.components.recommendations import render_recommendations
 from frontend.components.segmentation import render_segmentation
 
+# AI Assistant
+from frontend.components.ai_assistant import render_ai_assistant
+
 
 # --------------------------------------------------
 # 1. PAGE CONFIGURATION
@@ -227,7 +230,25 @@ def segmentation_page():
 
 
 # --------------------------------------------------
-# 12. SIDEBAR BRANDING
+# 12. AI BUSINESS ASSISTANT
+# --------------------------------------------------
+
+def ai_assistant_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_ai_assistant(
+        cleaned_df=result["cleaned_dataframe"],
+        ml_results=st.session_state.get("ml_results"),
+        segmentation_results=st.session_state.get("segmentation_results")
+    )
+
+
+# --------------------------------------------------
+# 13. SIDEBAR BRANDING
 # --------------------------------------------------
 
 with st.sidebar:
@@ -246,7 +267,7 @@ with st.sidebar:
 
 
 # --------------------------------------------------
-# 13. MULTI-PAGE NAVIGATION
+# 14. MULTI-PAGE NAVIGATION
 # --------------------------------------------------
 
 pages = {
@@ -310,13 +331,23 @@ pages = {
             icon=":material/group_work:"
         )
 
+    ],
+
+    "AI Tools": [
+
+        st.Page(
+            ai_assistant_page,
+            title="AI Business Assistant",
+            icon=":material/smart_toy:"
+        )
+
     ]
 
 }
 
 
 # --------------------------------------------------
-# 14. RUN APPLICATION
+# 15. RUN APPLICATION
 # --------------------------------------------------
 
 navigation = st.navigation(pages)
