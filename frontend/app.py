@@ -2,11 +2,21 @@
 import streamlit as st
 
 from frontend.utils.session_state import initialize_session_state
+
+# Dashboard
+from frontend.components.dashboard import render_dashboard
+
+# Data Management
 from frontend.components.upload import render_upload_section
 from frontend.components.data_overview import render_data_overview
 from frontend.components.review import render_review_section
 from frontend.components.analytics import render_analytics_section
-from frontend.components.ml_workspace import render_ml_workspace
+
+# Machine Learning
+from frontend.components.ml_training import render_ml_training
+from frontend.components.customer_predictions import render_customer_predictions
+from frontend.components.explainability import render_explainability
+from frontend.components.recommendations import render_recommendations
 
 
 # --------------------------------------------------
@@ -14,9 +24,10 @@ from frontend.components.ml_workspace import render_ml_workspace
 # --------------------------------------------------
 
 st.set_page_config(
-    page_title="Cognivis",
+    page_title="Cognivis | Business Intelligence",
     page_icon="📊",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
 
@@ -28,53 +39,263 @@ initialize_session_state()
 
 
 # --------------------------------------------------
-# 3. APPLICATION HEADER
+# 3. SHARED HELPERS
 # --------------------------------------------------
 
-st.title("📊 Cognivis")
-st.subheader("Intelligent Business Data Platform")
+def get_analysis_result():
 
-st.write(
-    "Upload your business dataset to discover patterns, "
-    "understand your data and generate business insights."
-)
+    result = st.session_state.get("result")
 
-
-# --------------------------------------------------
-# 4. DATASET UPLOAD
-# --------------------------------------------------
-
-render_upload_section()
-
-
-# --------------------------------------------------
-# 5. DISPLAY DATASET RESULTS
-# --------------------------------------------------
-
-result = st.session_state.get("result")
-
-if result is not None:
+    if result is None:
+        return None
 
     if "industry_result" not in result:
 
         st.warning(
-            "Your previous analysis is outdated. "
+            "Your previous dataset analysis is outdated. "
             "Please analyze the dataset again."
         )
 
-    else:
+        return None
 
-        # Dataset overview
+    return result
+
+
+def require_approved_dataset():
+
+    result = get_analysis_result()
+
+    if result is None:
+
+        st.info(
+            "No analyzed dataset is available. "
+            "Go to Data Preparation to upload and analyze a dataset."
+        )
+
+        return None
+
+    if not st.session_state.get("approved", False):
+
+        st.warning(
+            "Please review and approve your dataset "
+            "before accessing this functionality."
+        )
+
+        return None
+
+    return result
+
+
+# --------------------------------------------------
+# 4. DASHBOARD
+# --------------------------------------------------
+
+def dashboard_page():
+
+    render_dashboard()
+
+
+# --------------------------------------------------
+# 5. DATA PREPARATION
+# --------------------------------------------------
+
+def data_preparation_page():
+
+    st.title("📁 Data Preparation")
+
+    st.caption(
+        "Upload, profile, clean and review your business dataset."
+    )
+
+    st.divider()
+
+    render_upload_section()
+
+    result = get_analysis_result()
+
+    if result is not None:
+
+        st.divider()
+
         render_data_overview(result)
 
-        # Dataset approval and feedback
+        st.divider()
+
         render_review_section(result)
 
-        # Business analytics and ML
-        if st.session_state["approved"]:
 
-            render_analytics_section(result)
+# --------------------------------------------------
+# 6. ANALYTICS
+# --------------------------------------------------
 
-            render_ml_workspace(
-                result["cleaned_dataframe"]
-            )
+def analytics_page():
+
+    st.title("📈 Business Analytics")
+
+    st.caption(
+        "Explore your dataset through statistics, "
+        "visualizations and business insights."
+    )
+
+    st.divider()
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_analytics_section(result)
+
+
+# --------------------------------------------------
+# 7. MODEL TRAINING
+# --------------------------------------------------
+
+def model_training_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_ml_training(
+        result["cleaned_dataframe"]
+    )
+
+
+# --------------------------------------------------
+# 8. CUSTOMER PREDICTIONS
+# --------------------------------------------------
+
+def customer_predictions_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_customer_predictions()
+
+
+# --------------------------------------------------
+# 9. SHAP EXPLAINABILITY
+# --------------------------------------------------
+
+def explainability_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_explainability(
+        result["cleaned_dataframe"]
+    )
+
+
+# --------------------------------------------------
+# 10. BUSINESS RECOMMENDATIONS
+# --------------------------------------------------
+
+def recommendations_page():
+
+    result = require_approved_dataset()
+
+    if result is None:
+        return
+
+    render_recommendations(
+        result["cleaned_dataframe"]
+    )
+
+
+# --------------------------------------------------
+# 11. SIDEBAR BRANDING
+# --------------------------------------------------
+
+with st.sidebar:
+
+    st.markdown("## 🧠 COGNIVIS")
+
+    st.caption(
+        "From raw data to intelligent decisions"
+    )
+
+    st.divider()
+
+    st.caption(
+        "BUSINESS INTELLIGENCE PLATFORM"
+    )
+
+
+# --------------------------------------------------
+# 12. MULTI-PAGE NAVIGATION
+# --------------------------------------------------
+
+pages = {
+
+    "Overview": [
+
+        st.Page(
+            dashboard_page,
+            title="Dashboard",
+            icon=":material/dashboard:",
+            default=True
+        )
+
+    ],
+
+    "Data Management": [
+
+        st.Page(
+            data_preparation_page,
+            title="Data Preparation",
+            icon=":material/database:"
+        ),
+
+        st.Page(
+            analytics_page,
+            title="Analytics",
+            icon=":material/monitoring:"
+        )
+
+    ],
+
+    "Machine Learning": [
+
+        st.Page(
+            model_training_page,
+            title="Model Training",
+            icon=":material/model_training:"
+        ),
+
+        st.Page(
+            customer_predictions_page,
+            title="Customer Predictions",
+            icon=":material/groups:"
+        ),
+
+        st.Page(
+            explainability_page,
+            title="SHAP Explainability",
+            icon=":material/psychology:"
+        ),
+
+        st.Page(
+            recommendations_page,
+            title="Business Recommendations",
+            icon=":material/lightbulb:"
+        )
+
+    ]
+
+}
+
+
+# --------------------------------------------------
+# 13. RUN APPLICATION
+# --------------------------------------------------
+
+navigation = st.navigation(pages)
+
+navigation.run()

@@ -5,27 +5,33 @@ import plotly.express as px
 
 
 def render_analytics_section(result):
-    """Render business analytics for the approved dataset."""
+    """Render a professional business analytics workspace."""
 
     cleaned_df = result["cleaned_dataframe"]
     eda = result["eda_results"]
 
-    st.divider()
-    st.header("Business Analytics")
-
-    st.caption(
-        "The following analysis is generated using "
-        "your approved cleaned dataset."
-    )
-
-    # --------------------------------------------------
-    # 1. INDUSTRY-SPECIFIC BUSINESS KPIs
-    # --------------------------------------------------
-
-    st.subheader("Industry-Specific Business KPIs")
-
     industry_analytics = result["industry_analytics"]
     kpis = industry_analytics["kpis"]
+    insights = result["business_insights"]
+
+    # --------------------------------------------------
+    # 1. PAGE HEADER
+    # --------------------------------------------------
+
+    st.title("Business Analytics")
+
+    st.caption(
+        "Explore business performance, discover patterns "
+        "and understand your data through interactive analytics."
+    )
+
+    st.divider()
+
+    # --------------------------------------------------
+    # 2. INDUSTRY KPI OVERVIEW
+    # --------------------------------------------------
+
+    st.subheader("Business Performance Overview")
 
     if kpis:
 
@@ -43,32 +49,134 @@ def render_analytics_section(result):
     else:
 
         st.info(
-            "No industry-specific KPIs could be "
-            "calculated from the available columns."
+            "No industry-specific KPIs could be calculated "
+            "from the available dataset."
         )
 
     for message in industry_analytics["messages"]:
         st.caption(message)
 
     # --------------------------------------------------
-    # 2. NUMERICAL ANALYSIS
+    # 3. ANALYTICS NAVIGATION
     # --------------------------------------------------
 
     st.divider()
-    st.subheader("Numerical Analysis")
 
-    if eda["numeric_summary"]:
+    overview_tab, numerical_tab, categorical_tab, insights_tab = (
+        st.tabs([
+            "📊 Overview",
+            "🔢 Numerical Analysis",
+            "📋 Categorical Analysis",
+            "💡 Insights & Correlations"
+        ])
+    )
 
-        for column, stats in eda["numeric_summary"].items():
+    # --------------------------------------------------
+    # TAB 1: OVERVIEW
+    # --------------------------------------------------
 
-            with st.expander(f"Analysis: {column}"):
+    with overview_tab:
 
-                st.json(stats)
+        st.subheader("Dataset Overview")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Total Records",
+            f"{len(cleaned_df):,}"
+        )
+
+        col2.metric(
+            "Total Columns",
+            f"{len(cleaned_df.columns):,}"
+        )
+
+        col3.metric(
+            "Numerical Features",
+            len(eda["numeric_summary"])
+        )
+
+        col4.metric(
+            "Categorical Features",
+            len(eda["categorical_summary"])
+        )
+
+        st.divider()
+
+        st.subheader("Dataset Preview")
+
+        st.dataframe(
+            cleaned_df.head(10),
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.caption(
+            "Showing the first 10 records from the approved dataset."
+        )
+
+    # --------------------------------------------------
+    # TAB 2: NUMERICAL ANALYSIS
+    # --------------------------------------------------
+
+    with numerical_tab:
+
+        st.subheader("Numerical Feature Analysis")
+
+        numeric_summary = eda["numeric_summary"]
+
+        if numeric_summary:
+
+            numeric_columns = list(numeric_summary.keys())
+
+            selected_column = st.selectbox(
+                "Select numerical feature",
+                options=numeric_columns,
+                key="analytics_numeric_column"
+            )
+
+            stats = numeric_summary[selected_column]
+
+            st.markdown(
+                f"### {selected_column.replace('_', ' ').title()}"
+            )
+
+            # Statistical summary
+            stat_columns = st.columns(4)
+
+            stat_columns[0].metric(
+                "Mean",
+                f"{stats.get('mean', 0):,.2f}"
+            )
+
+            stat_columns[1].metric(
+                "Median",
+                f"{stats.get('median', 0):,.2f}"
+            )
+
+            stat_columns[2].metric(
+                "Minimum",
+                f"{stats.get('min', 0):,.2f}"
+            )
+
+            stat_columns[3].metric(
+                "Maximum",
+                f"{stats.get('max', 0):,.2f}"
+            )
+
+            st.divider()
+
+            # Distribution chart
+            col1, col2 = st.columns(2)
+
+            with col1:
 
                 fig = px.histogram(
                     cleaned_df,
-                    x=column,
-                    title=f"Distribution of {column}"
+                    x=selected_column,
+                    nbins=30,
+                    title="Feature Distribution",
+                    marginal="box"
                 )
 
                 st.plotly_chart(
@@ -76,40 +184,94 @@ def render_analytics_section(result):
                     use_container_width=True
                 )
 
-    else:
+            with col2:
 
-        st.info("No numerical columns found.")
-
-    # --------------------------------------------------
-    # 3. CATEGORICAL ANALYSIS
-    # --------------------------------------------------
-
-    st.subheader("Categorical Analysis")
-
-    if eda["categorical_summary"]:
-
-        for column, stats in eda["categorical_summary"].items():
-
-            with st.expander(f"Analysis: {column}"):
-
-                st.write(
-                    "Most common:",
-                    stats["most_common"]
+                fig = px.box(
+                    cleaned_df,
+                    y=selected_column,
+                    title="Outlier Distribution"
                 )
 
-                st.write(
-                    "Unique values:",
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+            # Full statistics
+            with st.expander("View Complete Statistical Summary"):
+
+                st.json(stats)
+
+        else:
+
+            st.info(
+                "No numerical columns were found in this dataset."
+            )
+
+    # --------------------------------------------------
+    # TAB 3: CATEGORICAL ANALYSIS
+    # --------------------------------------------------
+
+    with categorical_tab:
+
+        st.subheader("Categorical Feature Analysis")
+
+        categorical_summary = eda["categorical_summary"]
+
+        if categorical_summary:
+
+            categorical_columns = list(
+                categorical_summary.keys()
+            )
+
+            selected_column = st.selectbox(
+                "Select categorical feature",
+                options=categorical_columns,
+                key="analytics_categorical_column"
+            )
+
+            stats = categorical_summary[selected_column]
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+
+                st.metric(
+                    "Unique Categories",
                     stats["unique_values"]
                 )
 
+            with col2:
+
+                st.metric(
+                    "Most Common Category",
+                    str(stats["most_common"])
+                )
+
+            st.divider()
+
+            value_counts = stats["value_counts"]
+
+            category_df = pd.DataFrame({
+                selected_column: list(value_counts.keys()),
+                "Count": list(value_counts.values())
+            })
+
+            category_df = category_df.sort_values(
+                by="Count",
+                ascending=False
+            )
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+
                 fig = px.bar(
-                    x=list(stats["value_counts"].keys()),
-                    y=list(stats["value_counts"].values()),
-                    labels={
-                        "x": column,
-                        "y": "Count"
-                    },
-                    title=f"Distribution of {column}"
+                    category_df,
+                    x=selected_column,
+                    y="Count",
+                    title="Category Distribution",
+                    text="Count"
                 )
 
                 st.plotly_chart(
@@ -117,71 +279,120 @@ def render_analytics_section(result):
                     use_container_width=True
                 )
 
-    else:
+            with col2:
 
-        st.info("No categorical columns found.")
+                fig = px.pie(
+                    category_df,
+                    names=selected_column,
+                    values="Count",
+                    title="Category Proportion",
+                    hole=0.4
+                )
 
-    # --------------------------------------------------
-    # 4. CORRELATION ANALYSIS
-    # --------------------------------------------------
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
 
-    st.subheader("Correlation Analysis")
+            st.subheader("Category Frequency Table")
 
-    if eda["correlations"]:
+            st.dataframe(
+                category_df,
+                use_container_width=True,
+                hide_index=True
+            )
 
-        correlation_df = pd.DataFrame(
-            eda["correlations"]
-        )
+        else:
 
-        fig = px.imshow(
-            correlation_df,
-            text_auto=True,
-            aspect="auto",
-            title="Feature Correlation Heatmap"
-        )
-
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
-
-    else:
-
-        st.info(
-            "Not enough numerical columns "
-            "for correlation analysis."
-        )
+            st.info(
+                "No categorical columns were found in this dataset."
+            )
 
     # --------------------------------------------------
-    # 5. AUTOMATIC BUSINESS INSIGHTS
+    # TAB 4: INSIGHTS AND CORRELATIONS
+    # --------------------------------------------------
+
+    with insights_tab:
+
+        st.subheader("Feature Correlation Analysis")
+
+        correlations = eda["correlations"]
+
+        if correlations:
+
+            correlation_df = pd.DataFrame(correlations)
+
+            fig = px.imshow(
+                correlation_df,
+                text_auto=".2f",
+                aspect="auto",
+                color_continuous_scale="RdBu_r",
+                zmin=-1,
+                zmax=1,
+                title="Feature Correlation Heatmap"
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+            st.caption(
+                "Correlation ranges from -1 to +1. "
+                "Correlation does not necessarily imply causation."
+            )
+
+        else:
+
+            st.info(
+                "Not enough numerical features are available "
+                "for correlation analysis."
+            )
+
+        # Business insights
+        st.divider()
+
+        st.subheader("Automatic Business Insights")
+
+        if insights:
+
+            for index, insight in enumerate(insights, start=1):
+
+                with st.container(border=True):
+
+                    col1, col2 = st.columns([3, 1])
+
+                    with col1:
+
+                        st.markdown(
+                            f"**{index}. {insight['column']}**"
+                        )
+
+                        st.write(
+                            insight["message"]
+                        )
+
+                    with col2:
+
+                        st.caption("Insight Category")
+
+                        st.markdown(
+                            f"**{insight['type'].title()}**"
+                        )
+
+        else:
+
+            st.info(
+                "No significant patterns were detected "
+                "in the available dataset."
+            )
+
+    # --------------------------------------------------
+    # 4. FOOTER
     # --------------------------------------------------
 
     st.divider()
-    st.header("Automatic Business Insights")
 
-    insights = result["business_insights"]
-
-    if insights:
-
-        for insight in insights:
-
-            with st.container(border=True):
-
-                st.caption(
-                    f"Category: {insight['type'].title()}"
-                )
-
-                st.markdown(
-                    f"**{insight['column']}**"
-                )
-
-                st.write(
-                    insight["message"]
-                )
-
-    else:
-
-        st.info(
-            "No significant patterns were detected "
-            "in the available data."
-        )
+    st.caption(
+        "COGNIVIS | Business Analytics Workspace"
+    )

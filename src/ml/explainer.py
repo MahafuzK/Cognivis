@@ -4,6 +4,58 @@ import pandas as pd
 import shap
 
 
+def get_original_feature_mapping(preprocessor, feature_names):
+    """
+    Map transformed feature names to their original dataset columns.
+    """
+
+    feature_mapping = {}
+
+    # Numeric features retain their original column names
+    numeric_columns = []
+
+    for name, transformer, columns in preprocessor.transformers_:
+        if name == "numeric":
+            numeric_columns = list(columns)
+
+    for column in numeric_columns:
+        feature_mapping[f"numeric__{column}"] = column
+
+    # Map one-hot encoded features to original categorical columns
+    categorical_columns = []
+
+    for name, transformer, columns in preprocessor.transformers_:
+        if name == "categorical":
+            categorical_columns = list(columns)
+
+    if categorical_columns:
+        categorical_pipeline = (
+            preprocessor.named_transformers_["categorical"]
+        )
+
+        encoder = categorical_pipeline.named_steps["encoder"]
+
+        encoded_names = encoder.get_feature_names_out(
+            categorical_columns
+        )
+
+        position = 0
+
+        for column, categories in zip(
+            categorical_columns,
+            encoder.categories_
+        ):
+            for _ in categories:
+                if position < len(encoded_names):
+                    feature_mapping[
+                        f"categorical__{encoded_names[position]}"
+                    ] = column
+
+                    position += 1
+
+    return feature_mapping
+
+
 def generate_shap_explanations(
     model,
     X,
@@ -12,8 +64,10 @@ def generate_shap_explanations(
     max_evals=200
 ):
     """
-    Generate global and individual SHAP explanations
-    using the model's preprocessed numerical features.
+    Generate global and individual SHAP explanations.
+
+    Feature values in individual explanations are mapped
+    back to their original dataset values.
     """
 
     if X.empty:
@@ -48,6 +102,12 @@ def generate_shap_explanations(
         transformed_X,
         columns=feature_names,
         index=X.index
+    )
+
+    # Map transformed features to original columns
+    feature_mapping = get_original_feature_mapping(
+        preprocessor,
+        feature_names
     )
 
     # Prediction function using the trained classifier
@@ -117,14 +177,36 @@ def generate_shap_explanations(
             [customer_index]
         ]
 
+        original_customer = X.loc[customer_index]
+
         customer_shap = explainer(
             customer.to_numpy(),
             max_evals=evaluation_count
         )
 
+        # Original values and transformed values
+        original_values = []
+        model_values = []
+
+        for feature in feature_names:
+
+            source_column = feature_mapping.get(feature)
+
+            if source_column is not None:
+                original_values.append(
+                    original_customer[source_column]
+                )
+            else:
+                original_values.append(None)
+
+            model_values.append(
+                customer.iloc[0][feature]
+            )
+
         individual_explanation = pd.DataFrame({
             "Feature": feature_names,
-            "Feature Value": customer.iloc[0].values,
+            "Feature Value": original_values,
+            "Model Feature Value": model_values,
             "SHAP Value": customer_shap.values[0]
         })
 
