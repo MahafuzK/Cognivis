@@ -18,6 +18,7 @@ class IntentInterpreter:
         "customer_lookup",
         "segmentation_analysis",
         "ml_prediction_analysis",
+        "follow_up_calculation",
         "general_question",
         "unsupported"
     }
@@ -36,6 +37,10 @@ class IntentInterpreter:
         "bar", "line", "area"
     }
 
+    ALLOWED_CALCULATIONS = {
+        "percentage_difference"
+    }
+
     MAX_LIMIT = 1000
 
     # --------------------------------------------------
@@ -47,11 +52,13 @@ class IntentInterpreter:
         api_key = os.getenv("OPENAI_API_KEY")
 
         if not api_key:
-            raise ValueError(
-                "OPENAI_API_KEY is missing."
-            )
+            raise ValueError("OPENAI_API_KEY is missing.")
 
-        self.client = OpenAI(api_key=api_key)
+        self.client = OpenAI(
+            api_key=api_key,
+            timeout=30.0,
+            max_retries=1
+        )
 
         self.model = os.getenv(
             "OPENAI_MODEL",
@@ -84,8 +91,10 @@ You must NOT invent columns, values or models.
 CONVERSATION AWARENESS:
 
 You will receive recent conversation history.
+Previous assistant messages may contain actual Python
+execution results.
 
-Use it to understand follow-up questions.
+Use those results when interpreting follow-up questions.
 
 Examples:
 
@@ -95,9 +104,7 @@ Previous question:
 Follow-up:
 "Which city has the highest rate?"
 
-Interpret the follow-up as a request to identify
-the city with the highest churn rate, using the
-same dataset and relevant context.
+Interpret the follow-up using the previous analysis.
 
 Previous question:
 "Show the top 10 customers by monthly bill."
@@ -108,7 +115,54 @@ Follow-up:
 Interpret the follow-up as sorting by monthly bill
 in descending order with a limit of 5.
 
-Rules:
+FOLLOW-UP CALCULATIONS:
+
+Use follow_up_calculation when the user asks for a
+calculation using values from a previous analytical result.
+
+Currently supported calculation:
+- percentage_difference
+
+For percentage_difference:
+- calculation_type = "percentage_difference"
+- metric = the numerical metric being compared
+- group_by = the grouping column
+- baseline_group = the baseline group's actual value
+- comparison_group = the comparison group's actual value
+
+Example:
+
+Previous result:
+Mean monthly_bill grouped by churn:
+churn = 0: 415.22
+churn = 1: 379.77
+
+Follow-up:
+"What is the percentage difference between these two groups?"
+
+Generate a plan with:
+- intent = "follow_up_calculation"
+- calculation_type = "percentage_difference"
+- metric = "monthly_bill"
+- group_by = "churn"
+- baseline_group = 0
+- comparison_group = 1
+
+The baseline is the reference value.
+The comparison group is compared against the baseline.
+
+Do NOT calculate the percentage.
+Python will perform the calculation.
+
+Important:
+- Only use values supported by previous execution results.
+- Never invent missing group values.
+- If the previous result does not contain the required
+  values, use unsupported.
+- Do not use this intent for unrelated questions.
+
+GENERAL CONVERSATION RULES:
+
 - Resolve references such as "that city", "those customers",
   "highest one", and "show me more" using recent context.
 - Preserve previous analytical context only when relevant.
@@ -116,7 +170,7 @@ Rules:
 - Never assume previous results are still valid if the
   latest question changes the requested analysis.
 - If the follow-up is ambiguous, use unsupported rather
-  than inventing the missing context.
+  than inventing missing context.
 - Only use columns available in the current dataset.
 
 SUPPORTED INTENTS:
@@ -131,6 +185,7 @@ SUPPORTED INTENTS:
 - customer_lookup
 - segmentation_analysis
 - ml_prediction_analysis
+- follow_up_calculation
 - general_question
 - unsupported
 
@@ -149,6 +204,9 @@ RETURN EXACTLY THIS JSON STRUCTURE:
     "chart_type": null,
     "requires_ml": false,
     "ml_task": null,
+    "calculation_type": null,
+    "baseline_group": null,
+    "comparison_group": null,
     "explanation": "Short explanation"
 }
 
@@ -287,6 +345,9 @@ Return only valid JSON.
             "chart_type": None,
             "requires_ml": False,
             "ml_task": None,
+            "calculation_type": None,
+            "baseline_group": None,
+            "comparison_group": None,
             "explanation": ""
         }
 
@@ -472,6 +533,31 @@ Return only valid JSON.
             ):
                 raise ValueError(
                     "No churn-related column is available."
+                )
+
+        # FOLLOW-UP CALCULATION VALIDATION
+
+        if intent == "follow_up_calculation":
+
+            if plan["calculation_type"] not in self.ALLOWED_CALCULATIONS:
+                raise ValueError(
+                    "Unsupported follow-up calculation."
+                )
+
+            if not plan["metric"] or not plan["group_by"]:
+                raise ValueError(
+                    "Follow-up calculation requires a metric "
+                    "and grouping column."
+                )
+
+            if plan["baseline_group"] is None:
+                raise ValueError(
+                    "A baseline group is required."
+                )
+
+            if plan["comparison_group"] is None:
+                raise ValueError(
+                    "A comparison group is required."
                 )
 
         capabilities = available_ml_results or []

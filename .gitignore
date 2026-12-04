@@ -18,3 +18,10 @@ data/processed/
 
 # Generated files
 .DS_Store
+
+# Runtime feedback data
+data/feedback/
+
+# Python compiled files
+*.pyc
+*.pyo

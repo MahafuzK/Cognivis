@@ -2,8 +2,9 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import requests
 
-from src.ml.explainer import generate_shap_explanations
+from frontend.utils.api_client import generate_explanation
 from src.recommendations.engine import generate_recommendations
 
 
@@ -36,7 +37,9 @@ def render_explainability(cleaned_df):
         )
         return
 
-    available_models = list(ml_results["models"].keys())
+    available_models = list(
+        ml_results.get("models", {}).keys()
+    )
 
     if not available_models:
         st.warning("No trained models are available.")
@@ -59,13 +62,19 @@ def render_explainability(cleaned_df):
 
     model_result = ml_results["models"][selected_model]
 
-    customer_df = model_result[
-        "customer_predictions"
-    ]
+    # API returns customer predictions as a list of dictionaries.
+    prediction_data = model_result.get(
+        "customer_predictions",
+        model_result.get("predictions", [])
+    )
+
+    customer_df = pd.DataFrame(prediction_data)
 
     if customer_df.empty:
         st.warning("No customer predictions are available.")
         return
+
+    customer_df = customer_df.reset_index(drop=True)
 
     customer_indices = customer_df.index.tolist()
 
@@ -103,19 +112,26 @@ def render_explainability(cleaned_df):
 
     col1, col2, col3 = st.columns(3)
 
+    probability = customer.get("churn_probability", 0)
+
     col1.metric(
         "Churn Probability",
-        f"{customer['churn_probability']:.2%}"
+        f"{float(probability):.2%}"
     )
 
     col2.metric(
         "Risk Category",
-        customer["risk_category"]
+        str(customer.get("risk_category", "Not available"))
+    )
+
+    predicted_class = customer.get(
+        "predicted_churn",
+        customer.get("predicted_status", "Not available")
     )
 
     col3.metric(
         "Predicted Class",
-        str(customer.get("predicted_churn", "Not available"))
+        str(predicted_class)
     )
 
     st.caption(
@@ -124,7 +140,7 @@ def render_explainability(cleaned_df):
     )
 
     # --------------------------------------------------
-    # 5. GENERATE SHAP EXPLANATION
+    # 5. GENERATE SHAP EXPLANATION THROUGH FASTAPI
     # --------------------------------------------------
 
     st.divider()
@@ -143,17 +159,12 @@ def render_explainability(cleaned_df):
                 "Calculating global and customer-level SHAP values..."
             ):
 
-                final_model = model_result["final_model"]
-
-                X = cleaned_df[
-                    ml_results["features"]
-                ].copy()
-
-                shap_results = generate_shap_explanations(
-                    model=final_model,
-                    X=X,
+                api_response = generate_explanation(
+                    model_name=selected_model,
                     customer_index=selected_customer_index
                 )
+
+                shap_results = api_response["results"]
 
                 st.session_state["shap_results"] = {
                     "model_name": selected_model,
@@ -164,6 +175,12 @@ def render_explainability(cleaned_df):
                 st.success(
                     "SHAP explanation generated successfully!"
                 )
+
+        except requests.exceptions.RequestException as error:
+
+            st.error(
+                f"Explainability API request failed: {error}"
+            )
 
         except Exception as error:
 
@@ -192,11 +209,19 @@ def render_explainability(cleaned_df):
 
     shap_results = saved_shap["results"]
 
-    global_df = shap_results["global_importance"]
+    global_df = pd.DataFrame(
+        shap_results.get("global_importance", [])
+    )
 
-    individual_df = shap_results["individual_explanation"]
+    individual_df = pd.DataFrame(
+        shap_results.get("individual_explanation", [])
+    )
 
-    if individual_df is None or individual_df.empty:
+    if global_df.empty:
+        st.warning("No global SHAP explanation is available.")
+        return
+
+    if individual_df.empty:
         st.warning("No individual SHAP explanation is available.")
         return
 
@@ -298,8 +323,6 @@ def render_explainability(cleaned_df):
 
         st.divider()
 
-        # Feature contribution chart
-
         st.subheader("SHAP Feature Contributions")
 
         contribution_df = individual_df.sort_values(
@@ -349,8 +372,6 @@ def render_explainability(cleaned_df):
             "churn probability higher; negative values push it lower."
         )
 
-        # Detailed contribution table
-
         st.subheader("Feature-Level Explanation")
 
         display_columns = [
@@ -365,8 +386,6 @@ def render_explainability(cleaned_df):
             use_container_width=True,
             hide_index=True
         )
-
-        # Positive and negative drivers
 
         col1, col2 = st.columns(2)
 
@@ -418,71 +437,80 @@ def render_explainability(cleaned_df):
             "predicted churn probability."
         )
 
-        customer_data = cleaned_df.loc[
-            selected_customer_index
-        ]
+        if selected_customer_index >= len(cleaned_df):
 
-        risk_category = customer["risk_category"]
-
-        recommendations = generate_recommendations(
-            customer_data=customer_data,
-            individual_explanation=individual_df,
-            risk_category=risk_category
-        )
-
-        if recommendations:
-
-            st.write(
-                f"{len(recommendations)} potential actions identified."
+            st.warning(
+                "The selected customer is not available in the "
+                "current cleaned dataset."
             )
-
-            for index, recommendation in enumerate(
-                recommendations,
-                start=1
-            ):
-
-                with st.container(border=True):
-
-                    st.markdown(
-                        f"**{index}. {recommendation['category']}**"
-                    )
-
-                    priority = recommendation["priority"]
-
-                    if priority == "High":
-
-                        st.error("High Priority")
-
-                    elif priority == "Medium":
-
-                        st.warning("Medium Priority")
-
-                    else:
-
-                        st.info("Low Priority")
-
-                    st.write(
-                        recommendation["recommendation"]
-                    )
-
-                    st.caption(
-                        f"Triggering feature: "
-                        f"{recommendation['triggering_feature']}"
-                    )
-
-                    st.caption(
-                        f"Feature value: "
-                        f"{recommendation['feature_value']} | "
-                        f"SHAP value: "
-                        f"{recommendation['shap_value']:.4f}"
-                    )
 
         else:
 
-            st.info(
-                "No matching business recommendations were generated "
-                "from the currently supported recommendation rules."
+            customer_data = cleaned_df.iloc[
+                selected_customer_index
+            ]
+
+            risk_category = customer["risk_category"]
+
+            recommendations = generate_recommendations(
+                customer_data=customer_data,
+                individual_explanation=individual_df,
+                risk_category=risk_category
             )
+
+            if recommendations:
+
+                st.write(
+                    f"{len(recommendations)} potential actions identified."
+                )
+
+                for index, recommendation in enumerate(
+                    recommendations,
+                    start=1
+                ):
+
+                    with st.container(border=True):
+
+                        st.markdown(
+                            f"**{index}. {recommendation['category']}**"
+                        )
+
+                        priority = recommendation["priority"]
+
+                        if priority == "High":
+
+                            st.error("High Priority")
+
+                        elif priority == "Medium":
+
+                            st.warning("Medium Priority")
+
+                        else:
+
+                            st.info("Low Priority")
+
+                        st.write(
+                            recommendation["recommendation"]
+                        )
+
+                        st.caption(
+                            f"Triggering feature: "
+                            f"{recommendation['triggering_feature']}"
+                        )
+
+                        st.caption(
+                            f"Feature value: "
+                            f"{recommendation['feature_value']} | "
+                            f"SHAP value: "
+                            f"{recommendation['shap_value']:.4f}"
+                        )
+
+            else:
+
+                st.info(
+                    "No matching business recommendations were generated "
+                    "from the currently supported recommendation rules."
+                )
 
         st.caption(
             "Recommendations are rule-based suggestions informed by "

@@ -1,4 +1,5 @@
 
+import json
 import logging
 
 from src.assistant.intent_interpreter import IntentInterpreter
@@ -22,15 +23,12 @@ class CognivisAssistant:
         "customer_lookup",
         "segmentation_analysis",
         "ml_prediction_analysis",
+        "follow_up_calculation",
         "general_question",
         "unsupported"
     }
 
     MAX_HISTORY_MESSAGES = 12
-
-    # --------------------------------------------------
-    # INITIALIZATION
-    # --------------------------------------------------
 
     def __init__(
         self,
@@ -53,19 +51,13 @@ class CognivisAssistant:
         )
 
         self.response_generator = ResponseGenerator()
-
         self.conversation_history = []
-
         self.available_columns = dataframe.columns.tolist()
 
         self.available_ml_results = self._detect_capabilities(
             ml_results,
             segmentation_results
         )
-
-    # --------------------------------------------------
-    # CAPABILITY DETECTION
-    # --------------------------------------------------
 
     def _detect_capabilities(
         self,
@@ -88,7 +80,6 @@ class CognivisAssistant:
                         and model_result.get("customer_predictions")
                         is not None
                     ):
-
                         capabilities.append(model_name)
 
         if segmentation_results is not None:
@@ -113,28 +104,19 @@ class CognivisAssistant:
                 and hasattr(segmented_df, "columns")
                 and "cluster" in segmented_df.columns
             ):
-
                 capabilities.append("customer_segmentation")
 
         return capabilities
 
-    # --------------------------------------------------
-    # QUESTION VALIDATION
-    # --------------------------------------------------
-
     def _validate_question(self, question):
 
         if not isinstance(question, str):
-            raise ValueError(
-                "Question must be text."
-            )
+            raise ValueError("Question must be text.")
 
         question = question.strip()
 
         if not question:
-            raise ValueError(
-                "Please enter a valid question."
-            )
+            raise ValueError("Please enter a valid question.")
 
         if len(question) > 2000:
             raise ValueError(
@@ -143,15 +125,34 @@ class CognivisAssistant:
 
         return question
 
-    # --------------------------------------------------
-    # CONVERSATION HISTORY
-    # --------------------------------------------------
-
     def _save_conversation(
         self,
         question,
-        answer
+        answer,
+        execution_result=None
     ):
+
+        result_context = ""
+
+        if execution_result is not None:
+            try:
+                result_json = json.dumps(
+                    execution_result,
+                    default=str
+                )
+
+                result_context = (
+                    "\n\nPREVIOUS PYTHON EXECUTION RESULTS:\n"
+                    + result_json[:1800]
+                )
+
+            except (TypeError, ValueError):
+                result_context = (
+                    "\n\nPREVIOUS PYTHON EXECUTION RESULTS "
+                    "were unavailable for serialization."
+                )
+
+        assistant_context = answer + result_context
 
         self.conversation_history.extend([
             {
@@ -160,7 +161,7 @@ class CognivisAssistant:
             },
             {
                 "role": "assistant",
-                "content": answer
+                "content": assistant_context
             }
         ])
 
@@ -170,19 +171,11 @@ class CognivisAssistant:
             ]
         )
 
-    # --------------------------------------------------
-    # MAIN ASSISTANT WORKFLOW
-    # --------------------------------------------------
-
     def ask(self, question):
 
         try:
 
             question = self._validate_question(question)
-
-            # ------------------------------------------
-            # 1. UNDERSTAND QUESTION WITH CONTEXT
-            # ------------------------------------------
 
             analytical_plan = (
                 self.intent_interpreter.interpret_question(
@@ -192,10 +185,6 @@ class CognivisAssistant:
                     conversation_history=self.conversation_history
                 )
             )
-
-            # ------------------------------------------
-            # 2. VALIDATE AI PLAN
-            # ------------------------------------------
 
             if not isinstance(analytical_plan, dict):
                 raise ValueError(
@@ -208,10 +197,6 @@ class CognivisAssistant:
                 raise ValueError(
                     "AI returned an unsupported intent."
                 )
-
-            # ------------------------------------------
-            # 3. HANDLE UNSUPPORTED QUESTIONS
-            # ------------------------------------------
 
             if intent == "unsupported":
 
@@ -236,17 +221,9 @@ class CognivisAssistant:
                     "answer": answer
                 }
 
-            # ------------------------------------------
-            # 4. EXECUTE PYTHON ANALYSIS
-            # ------------------------------------------
-
             execution_result = self.query_engine.execute(
                 analytical_plan
             )
-
-            # ------------------------------------------
-            # 5. GENERATE BUSINESS EXPLANATION
-            # ------------------------------------------
 
             answer = self.response_generator.generate_response(
                 question=question,
@@ -255,18 +232,11 @@ class CognivisAssistant:
                 conversation_history=self.conversation_history
             )
 
-            # ------------------------------------------
-            # 6. SAVE CONVERSATION
-            # ------------------------------------------
-
             self._save_conversation(
                 question,
-                answer
+                answer,
+                execution_result
             )
-
-            # ------------------------------------------
-            # 7. RETURN COMPLETE RESPONSE
-            # ------------------------------------------
 
             return {
                 "status": "success",
@@ -294,10 +264,5 @@ class CognivisAssistant:
                 "error": str(error)
             }
 
-    # --------------------------------------------------
-    # RESET CONVERSATION
-    # --------------------------------------------------
-
     def reset_conversation(self):
-
         self.conversation_history = []

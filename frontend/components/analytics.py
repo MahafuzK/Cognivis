@@ -3,19 +3,39 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 
+from frontend.utils.api_client import analyze_dataset
+
 
 def render_analytics_section(result):
-    """Render a professional business analytics workspace."""
+    """Render business analytics using the FastAPI backend."""
 
     cleaned_df = result["cleaned_dataframe"]
-    eda = result["eda_results"]
+
+    # --------------------------------------------------
+    # 1. FETCH ANALYTICS FROM FASTAPI
+    # --------------------------------------------------
+
+    try:
+        api_response = analyze_dataset()
+
+        if api_response.get("status") != "success":
+            st.error(
+                "Unable to retrieve analytics from the backend."
+            )
+            return
+
+        eda = api_response["analytics"]
+
+    except Exception as error:
+        st.error(f"Analytics API error: {error}")
+        return
 
     industry_analytics = result["industry_analytics"]
     kpis = industry_analytics["kpis"]
     insights = result["business_insights"]
 
     # --------------------------------------------------
-    # 1. PAGE HEADER
+    # 2. PAGE HEADER
     # --------------------------------------------------
 
     st.title("Business Analytics")
@@ -28,7 +48,7 @@ def render_analytics_section(result):
     st.divider()
 
     # --------------------------------------------------
-    # 2. INDUSTRY KPI OVERVIEW
+    # 3. INDUSTRY KPI OVERVIEW
     # --------------------------------------------------
 
     st.subheader("Business Performance Overview")
@@ -57,19 +77,22 @@ def render_analytics_section(result):
         st.caption(message)
 
     # --------------------------------------------------
-    # 3. ANALYTICS NAVIGATION
+    # 4. ANALYTICS NAVIGATION
     # --------------------------------------------------
 
     st.divider()
 
-    overview_tab, numerical_tab, categorical_tab, insights_tab = (
-        st.tabs([
-            "📊 Overview",
-            "🔢 Numerical Analysis",
-            "📋 Categorical Analysis",
-            "💡 Insights & Correlations"
-        ])
-    )
+    (
+        overview_tab,
+        numerical_tab,
+        categorical_tab,
+        insights_tab
+    ) = st.tabs([
+        "📊 Overview",
+        "🔢 Numerical Analysis",
+        "📋 Categorical Analysis",
+        "💡 Insights & Correlations"
+    ])
 
     # --------------------------------------------------
     # TAB 1: OVERVIEW
@@ -141,7 +164,6 @@ def render_analytics_section(result):
                 f"### {selected_column.replace('_', ' ').title()}"
             )
 
-            # Statistical summary
             stat_columns = st.columns(4)
 
             stat_columns[0].metric(
@@ -166,7 +188,6 @@ def render_analytics_section(result):
 
             st.divider()
 
-            # Distribution chart
             col1, col2 = st.columns(2)
 
             with col1:
@@ -197,7 +218,6 @@ def render_analytics_section(result):
                     use_container_width=True
                 )
 
-            # Full statistics
             with st.expander("View Complete Statistical Summary"):
 
                 st.json(stats)
@@ -349,7 +369,6 @@ def render_analytics_section(result):
                 "for correlation analysis."
             )
 
-        # Business insights
         st.divider()
 
         st.subheader("Automatic Business Insights")
@@ -388,7 +407,7 @@ def render_analytics_section(result):
             )
 
     # --------------------------------------------------
-    # 4. FOOTER
+    # 5. FOOTER
     # --------------------------------------------------
 
     st.divider()

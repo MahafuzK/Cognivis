@@ -1,13 +1,13 @@
 
 import streamlit as st
-from pathlib import Path
+import pandas as pd
 
-from src.ingestion.pipeline import run_ingestion
+from frontend.utils.api_client import upload_dataset
 from frontend.utils.session_state import reset_review_state
 
 
 def render_upload_section():
-    """Render dataset upload and ingestion workflow."""
+    """Render dataset upload through the FastAPI backend."""
 
     uploaded_file = st.file_uploader(
         "Upload your business dataset",
@@ -19,28 +19,50 @@ def render_upload_section():
         if st.button("Analyze Dataset", type="primary"):
 
             try:
-                upload_path = (
-                    Path("data/raw") /
-                    Path(uploaded_file.name).name
-                )
+                with st.spinner(
+                    "Uploading and analyzing your dataset..."
+                ):
 
-                upload_path.parent.mkdir(
-                    parents=True,
-                    exist_ok=True
-                )
+                    api_result = upload_dataset(uploaded_file)
 
-                upload_path.write_bytes(
-                    uploaded_file.getvalue()
-                )
+                    if api_result.get("status") != "success":
+                        raise ValueError(
+                            "Dataset ingestion was unsuccessful."
+                        )
 
-                with st.spinner("Analyzing your dataset..."):
-                    result = run_ingestion(upload_path)
+                    # Reconstruct DataFrames from API response.
+                    original_df = pd.DataFrame(
+                        api_result["dataframe"]
+                    )
+
+                    cleaned_df = pd.DataFrame(
+                        api_result["cleaned_dataframe"]
+                    )
+
+                    # Preserve the structure expected by
+                    # existing Streamlit components.
+                    result = {
+                        "file_name": api_result["file_name"],
+                        "dataframe": original_df,
+                        "cleaned_dataframe": cleaned_df,
+                        "industry_result": api_result["industry"],
+                        "profile": api_result["profile"],
+                        "classifications": api_result["classifications"],
+                        "cleaning_report": api_result["cleaning_report"],
+                        "correction_report": api_result["correction_report"],
+                        "eda_results": api_result["eda_results"],
+                        "business_insights": api_result["business_insights"],
+                        "industry_analytics": api_result["industry_analytics"],
+                        "review": api_result["review"]
+                    }
 
                 st.session_state["result"] = result
 
                 reset_review_state()
 
-                st.success("Dataset analyzed successfully!")
+                st.success(
+                    "Dataset uploaded and analyzed successfully!"
+                )
 
                 st.rerun()
 

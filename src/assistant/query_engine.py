@@ -48,6 +48,7 @@ class QueryEngine:
 
         self.ml_results = ml_results
         self.segmentation_results = segmentation_results
+        self.previous_execution_result = None
 
         self.operations = {
             "descriptive_statistics": self.descriptive_statistics,
@@ -60,6 +61,7 @@ class QueryEngine:
             "customer_lookup": self.customer_lookup,
             "segmentation_analysis": self.segmentation_analysis,
             "ml_prediction_analysis": self.ml_prediction_analysis,
+            "follow_up_calculation": self.follow_up_calculation,
             "general_question": self.general_question
         }
 
@@ -267,7 +269,18 @@ class QueryEngine:
 
         intent = plan["intent"]
 
-        return self.operations[intent](plan)
+        if intent == "follow_up_calculation":
+            if self.previous_execution_result is None:
+                raise ValueError(
+                    "No previous analysis result is available for this follow-up."
+                )
+
+            result = self.operations[intent](plan)
+        else:
+            result = self.operations[intent](plan)
+
+        self.previous_execution_result = result
+        return result
 
     # --------------------------------------------------
     # 1. DESCRIPTIVE STATISTICS
@@ -786,6 +799,101 @@ class QueryEngine:
             "title": "Customer Risk Distribution",
             "data": self.prepare_records(risk_counts)
         }
+
+
+    # --------------------------------------------------
+    # FOLLOW-UP CALCULATION
+    # --------------------------------------------------
+
+    @staticmethod
+    def _group_values_match(actual, expected):
+        """Compare group labels while handling numeric JSON values."""
+        if actual == expected:
+            return True
+
+        try:
+            return float(actual) == float(expected)
+        except (TypeError, ValueError):
+            return str(actual).strip().lower() == str(expected).strip().lower()
+
+    def follow_up_calculation(self, plan):
+
+        previous = self.previous_execution_result
+
+        if not isinstance(previous, dict):
+            raise ValueError("The previous analysis result is unavailable.")
+
+        if previous.get("type") != "table":
+            raise ValueError(
+                "The previous analysis did not produce a table for comparison."
+            )
+
+        records = previous.get("data")
+        if not isinstance(records, list) or not records:
+            raise ValueError("The previous analysis contains no result rows.")
+
+        group_by = plan["group_by"]
+        metric = plan["metric"]
+        baseline_group = plan["baseline_group"]
+        comparison_group = plan["comparison_group"]
+
+        baseline_value = None
+        comparison_value = None
+
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+
+            if group_by not in record or metric not in record:
+                continue
+
+            try:
+                value = float(record[metric])
+            except (TypeError, ValueError):
+                continue
+
+            if self._group_values_match(record[group_by], baseline_group):
+                baseline_value = value
+
+            if self._group_values_match(record[group_by], comparison_group):
+                comparison_value = value
+
+        if baseline_value is None or comparison_value is None:
+            raise ValueError(
+                "The previous result does not contain both requested groups "
+                "and the requested metric. Run the grouped analysis again."
+            )
+
+        if baseline_value == 0:
+            raise ValueError(
+                "Percentage difference cannot be calculated because "
+                "the baseline value is zero."
+            )
+
+        percentage_difference = (
+            (baseline_value - comparison_value) / abs(baseline_value)
+        ) * 100
+
+        result = {
+            "type": "calculation",
+            "title": "Percentage Difference",
+            "data": {
+                "metric": metric,
+                "group_by": group_by,
+                "baseline_group": baseline_group,
+                "baseline_value": round(baseline_value, 2),
+                "comparison_group": comparison_group,
+                "comparison_value": round(comparison_value, 2),
+                "percentage_difference": round(percentage_difference, 2),
+                "interpretation": (
+                    "The comparison group is lower than the baseline."
+                    if percentage_difference >= 0
+                    else "The comparison group is higher than the baseline."
+                )
+            }
+        }
+
+        return result
 
     # --------------------------------------------------
     # 11. GENERAL QUESTION

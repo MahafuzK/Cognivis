@@ -21,7 +21,11 @@ class ResponseGenerator:
                 "Please configure your environment variables."
             )
 
-        self.client = OpenAI(api_key=api_key)
+        self.client = OpenAI(
+            api_key=api_key,
+            timeout=30.0,
+            max_retries=1
+        )
 
         self.model = os.getenv(
             "OPENAI_MODEL",
@@ -188,7 +192,7 @@ Return the response in readable Markdown.
 
             messages.append({
                 "role": role,
-                "content": content[:4000]
+                "content": content[:3000]
             })
 
         return messages
@@ -244,7 +248,8 @@ Return the response in readable Markdown.
         response = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
-            temperature=0.1
+            temperature=0.1,
+            max_tokens=1000
         )
 
         answer = response.choices[0].message.content

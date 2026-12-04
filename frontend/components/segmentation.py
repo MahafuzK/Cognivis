@@ -1,9 +1,9 @@
 
 import streamlit as st
 import pandas as pd
+import requests
 
-from src.segmentation.engine import run_segmentation
-from src.segmentation.profiler import generate_cluster_profiles
+from frontend.utils.api_client import run_segmentation
 
 
 def render_segmentation(cleaned_df):
@@ -31,7 +31,6 @@ def render_segmentation(cleaned_df):
 
     st.subheader("Segmentation Configuration")
 
-    # Automatically exclude identifiers, dates and target labels
     default_exclusions = [
         column for column in cleaned_df.columns
         if any(
@@ -54,26 +53,36 @@ def render_segmentation(cleaned_df):
     col1, col2 = st.columns(2)
 
     with col1:
+
         cluster_mode = st.radio(
             "Cluster selection",
             ["Automatic", "Manual"],
-            horizontal=True
+            horizontal=True,
+            key="segmentation_cluster_mode"
         )
 
     with col2:
+
         if cluster_mode == "Manual":
+
             selected_k = st.number_input(
                 "Number of clusters",
                 min_value=2,
                 max_value=min(10, len(cleaned_df) - 1),
-                value=5
+                value=min(5, len(cleaned_df) - 1),
+                key="segmentation_selected_k"
             )
+
         else:
+
             selected_k = None
-            st.info("Cognivis will select a cluster count using Silhouette Score.")
+
+            st.info(
+                "Cognivis will select a cluster count using Silhouette Score."
+            )
 
     # --------------------------------------------------
-    # 3. RUN SEGMENTATION
+    # 3. RUN SEGMENTATION THROUGH FASTAPI
     # --------------------------------------------------
 
     if st.button(
@@ -88,16 +97,51 @@ def render_segmentation(cleaned_df):
                 "Analyzing customer patterns and generating clusters..."
             ):
 
-                results = run_segmentation(
-                    df=cleaned_df,
+                api_response = run_segmentation(
                     n_clusters=selected_k,
                     exclude_columns=excluded_columns
                 )
 
-                profiles = generate_cluster_profiles(
-                    segmented_df=results["segmented_data"],
-                    feature_columns=results["feature_columns"]
+                if api_response.get("status") != "success":
+                    raise ValueError(
+                        "The segmentation API did not return success."
+                    )
+
+                # Reconstruct DataFrames from API response
+                segmented_df = pd.DataFrame(
+                    api_response["segmented_data"]
                 )
+
+                evaluation_df = pd.DataFrame(
+                    api_response["evaluation_results"]
+                )
+
+                raw_profiles = api_response["profiles"]
+
+                profiles = {
+                    "cluster_summary": pd.DataFrame(
+                        raw_profiles.get("cluster_summary", [])
+                    ),
+                    "numerical_profiles": pd.DataFrame(
+                        raw_profiles.get("numerical_profiles", [])
+                    ),
+                    "categorical_profiles": pd.DataFrame(
+                        raw_profiles.get("categorical_profiles", [])
+                    ),
+                    "cluster_descriptions": pd.DataFrame(
+                        raw_profiles.get("cluster_descriptions", [])
+                    )
+                }
+
+                results = {
+                    "segmented_data": segmented_df,
+                    "evaluation_results": evaluation_df,
+                    "optimal_clusters": api_response["optimal_clusters"],
+                    "selected_clusters": api_response["selected_clusters"],
+                    "feature_columns": api_response["feature_columns"],
+                    "silhouette_score": api_response["silhouette_score"],
+                    "inertia": api_response["inertia"]
+                }
 
                 st.session_state["segmentation_results"] = {
                     "results": results,
@@ -107,6 +151,12 @@ def render_segmentation(cleaned_df):
                 st.success(
                     "Customer segmentation completed successfully!"
                 )
+
+        except requests.exceptions.RequestException as error:
+
+            st.error(
+                f"Segmentation API request failed: {error}"
+            )
 
         except Exception as error:
 
@@ -123,9 +173,11 @@ def render_segmentation(cleaned_df):
     )
 
     if saved_results is None:
+
         st.info(
             "Configure your segmentation settings and run the analysis."
         )
+
         return
 
     results = saved_results["results"]
@@ -143,7 +195,6 @@ def render_segmentation(cleaned_df):
 
     total_customers = len(segmented_df)
     total_clusters = results["selected_clusters"]
-
     silhouette = results["silhouette_score"]
 
     col1, col2, col3 = st.columns(3)
@@ -181,15 +232,21 @@ def render_segmentation(cleaned_df):
 
     st.subheader("Elbow Method")
 
-    st.line_chart(
-        evaluation_df.set_index("clusters")["inertia"]
-    )
+    if not evaluation_df.empty:
+        st.line_chart(
+            evaluation_df.set_index("clusters")["inertia"]
+        )
+    else:
+        st.info("No elbow evaluation data available.")
 
     st.subheader("Silhouette Score Comparison")
 
-    st.line_chart(
-        evaluation_df.set_index("clusters")["silhouette_score"]
-    )
+    if not evaluation_df.empty:
+        st.line_chart(
+            evaluation_df.set_index("clusters")["silhouette_score"]
+        )
+    else:
+        st.info("No silhouette evaluation data available.")
 
     st.dataframe(
         evaluation_df,
@@ -212,27 +269,35 @@ def render_segmentation(cleaned_df):
 
     cluster_summary = profiles["cluster_summary"]
 
-    col1, col2 = st.columns(2)
+    if not cluster_summary.empty:
 
-    with col1:
-        st.subheader("Customer Count")
+        col1, col2 = st.columns(2)
 
-        st.bar_chart(
-            cluster_summary.set_index("cluster")["customer_count"]
+        with col1:
+
+            st.subheader("Customer Count")
+
+            st.bar_chart(
+                cluster_summary.set_index("cluster")["customer_count"]
+            )
+
+        with col2:
+
+            st.subheader("Segment Percentage")
+
+            st.bar_chart(
+                cluster_summary.set_index("cluster")["percentage"]
+            )
+
+        st.dataframe(
+            cluster_summary,
+            use_container_width=True,
+            hide_index=True
         )
 
-    with col2:
-        st.subheader("Segment Percentage")
+    else:
 
-        st.bar_chart(
-            cluster_summary.set_index("cluster")["percentage"]
-        )
-
-    st.dataframe(
-        cluster_summary,
-        use_container_width=True,
-        hide_index=True
-    )
+        st.info("No cluster summary available.")
 
     # --------------------------------------------------
     # 8. NUMERICAL PROFILES
@@ -244,10 +309,12 @@ def render_segmentation(cleaned_df):
 
     st.subheader("Numerical Characteristics")
 
-    if not profiles["numerical_profiles"].empty:
+    numerical_profiles = profiles["numerical_profiles"]
+
+    if not numerical_profiles.empty:
 
         st.dataframe(
-            profiles["numerical_profiles"],
+            numerical_profiles,
             use_container_width=True
         )
 
@@ -261,10 +328,12 @@ def render_segmentation(cleaned_df):
 
     st.subheader("Categorical Characteristics")
 
-    if not profiles["categorical_profiles"].empty:
+    categorical_profiles = profiles["categorical_profiles"]
+
+    if not categorical_profiles.empty:
 
         st.dataframe(
-            profiles["categorical_profiles"],
+            categorical_profiles,
             use_container_width=True
         )
 
@@ -288,7 +357,12 @@ def render_segmentation(cleaned_df):
 
         cluster_info = cluster_summary[
             cluster_summary["cluster"] == cluster_id
-        ].iloc[0]
+        ]
+
+        if cluster_info.empty:
+            continue
+
+        cluster_info = cluster_info.iloc[0]
 
         with st.container(border=True):
 
@@ -308,9 +382,7 @@ def render_segmentation(cleaned_df):
                 f"{cluster_info['percentage']:.1f}%"
             )
 
-            st.write(
-                row["description"]
-            )
+            st.write(row["description"])
 
     # --------------------------------------------------
     # 11. CUSTOMER-LEVEL SEGMENT ASSIGNMENTS

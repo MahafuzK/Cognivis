@@ -3,11 +3,11 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 
-from src.ml.engine import run_classification
+from frontend.utils.api_client import train_models
 
 
 def render_ml_training(cleaned_df):
-    """Render the Cognivis ML Studio."""
+    """Render the Cognivis ML Studio using FastAPI."""
 
     st.title("🤖 ML Studio")
 
@@ -31,12 +31,10 @@ def render_ml_training(cleaned_df):
     ]
 
     if not binary_target_columns:
-
         st.warning(
             "No binary target column was found. "
             "A classification target containing two classes is required."
         )
-
         return
 
     default_target = (
@@ -48,7 +46,6 @@ def render_ml_training(cleaned_df):
     col1, col2 = st.columns(2)
 
     with col1:
-
         target_column = st.selectbox(
             "Prediction Target",
             options=binary_target_columns,
@@ -57,13 +54,10 @@ def render_ml_training(cleaned_df):
         )
 
     with col2:
-
         st.metric(
             "Available Records",
             f"{len(cleaned_df):,}"
         )
-
-    # Feature exclusions
 
     suggested_exclusions = [
         column
@@ -135,31 +129,22 @@ def render_ml_training(cleaned_df):
     }
 
     if selected_models:
-
         cols = st.columns(min(len(selected_models), 3))
 
         for index, model_name in enumerate(selected_models):
-
             with cols[index % len(cols)]:
-
                 with st.container(border=True):
-
                     st.markdown(
                         f"**{model_name.replace('_', ' ').title()}**"
                     )
-
-                    st.caption(
-                        model_descriptions[model_name]
-                    )
-
+                    st.caption(model_descriptions[model_name])
     else:
-
         st.info("Select at least one model to continue.")
 
     st.divider()
 
     # --------------------------------------------------
-    # 3. TRAINING ACTION
+    # 3. TRAINING ACTION THROUGH FASTAPI
     # --------------------------------------------------
 
     if st.button(
@@ -174,32 +159,32 @@ def render_ml_training(cleaned_df):
         )
 
         if cleaned_df[target_column].isnull().any():
-
             st.error(
                 "The selected target contains missing values. "
                 "Resolve them before training."
             )
 
         elif target_values != {0, 1}:
-
             st.error(
                 "The current ML engine expects the target "
                 "to be encoded as 0 and 1."
             )
 
         else:
-
             try:
-
                 with st.spinner(
-                    "Training models and performing cross-validation..."
+                    "Training models through Cognivis API..."
                 ):
 
-                    ml_results = run_classification(
-                        df=cleaned_df,
+                    ml_results = train_models(
                         target_column=target_column,
                         model_names=selected_models,
                         exclude_columns=exclude_columns
+                    )
+
+                if ml_results.get("status") != "success":
+                    raise ValueError(
+                        "The backend could not complete model training."
                     )
 
                 st.session_state["ml_results"] = ml_results
@@ -217,7 +202,6 @@ def render_ml_training(cleaned_df):
                     "selected_prediction_model",
                     "selected_explainability_customer"
                 ]:
-
                     st.session_state.pop(key, None)
 
                 st.success(
@@ -225,7 +209,6 @@ def render_ml_training(cleaned_df):
                 )
 
             except Exception as error:
-
                 st.error(
                     f"Unable to train models: {error}"
                 )
@@ -241,12 +224,10 @@ def render_ml_training(cleaned_df):
     )
 
     if ml_results is None or training_config is None:
-
         st.info(
             "Configure your training settings and click "
             "'Train & Evaluate Models' to see results."
         )
-
         return
 
     if (
@@ -256,15 +237,13 @@ def render_ml_training(cleaned_df):
         or set(training_config["exclude_columns"])
         != set(exclude_columns)
     ):
-
         st.warning(
             "Your training configuration has changed. "
             "Train the models again to update the results."
         )
-
         return
 
-    models = ml_results["models"]
+    models = ml_results.get("models", {})
 
     if not models:
         st.warning("No model results are available.")
@@ -278,34 +257,30 @@ def render_ml_training(cleaned_df):
 
     st.header("Training Results")
 
+    first_model = next(iter(models.values()))
+
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric(
-        "Models Trained",
-        len(models)
-    )
+    col1.metric("Models Trained", len(models))
 
     col2.metric(
         "Training Records",
-        f"{next(iter(models.values()))['training_records']:,}"
+        f"{first_model['training_records']:,}"
     )
 
     col3.metric(
         "Testing Records",
-        f"{next(iter(models.values()))['testing_records']:,}"
+        f"{first_model['testing_records']:,}"
     )
 
-    col4.metric(
-        "Cross Validation",
-        "5-Fold"
-    )
+    col4.metric("Cross Validation", "5-Fold")
 
     st.success(
         f"Training completed for target: {target_column}"
     )
 
     # --------------------------------------------------
-    # 6. PREPARE COMPARISON DATA
+    # 6. MODEL COMPARISON DATA
     # --------------------------------------------------
 
     comparison_rows = []
@@ -316,23 +291,13 @@ def render_ml_training(cleaned_df):
         cv = model_result["cross_validation"]
 
         comparison_rows.append({
-
-            "Model": model_name.replace(
-                "_", " "
-            ).title(),
-
+            "Model": model_name.replace("_", " ").title(),
             "Test Accuracy": metrics["accuracy"],
-
             "CV Accuracy": cv["accuracy"]["mean"],
-
             "CV Precision": cv["precision"]["mean"],
-
             "CV Recall": cv["recall"]["mean"],
-
             "CV F1-score": cv["f1"]["mean"],
-
             "CV ROC-AUC": cv["roc_auc"]["mean"]
-
         })
 
     comparison_df = pd.DataFrame(comparison_rows)
@@ -356,14 +321,12 @@ def render_ml_training(cleaned_df):
         st.subheader("Model Performance Comparison")
 
         st.caption(
-            "Compare the test-set accuracy and average "
-            "cross-validation performance of your models."
+            "Compare test-set accuracy and average "
+            "cross-validation performance."
         )
 
-        display_df = comparison_df.copy()
-
         st.dataframe(
-            display_df.style.format({
+            comparison_df.style.format({
                 "Test Accuracy": "{:.2%}",
                 "CV Accuracy": "{:.2%}",
                 "CV Precision": "{:.2%}",
@@ -433,21 +396,12 @@ def render_ml_training(cleaned_df):
             cv = model_result["cross_validation"]
 
             cv_rows.append({
-
-                "Model": model_name.replace(
-                    "_", " "
-                ).title(),
-
+                "Model": model_name.replace("_", " ").title(),
                 "Accuracy": cv["accuracy"]["mean"],
-
                 "Precision": cv["precision"]["mean"],
-
                 "Recall": cv["recall"]["mean"],
-
                 "F1-score": cv["f1"]["mean"],
-
                 "ROC-AUC": cv["roc_auc"]["mean"]
-
             })
 
         cv_df = pd.DataFrame(cv_rows)
@@ -487,105 +441,97 @@ def render_ml_training(cleaned_df):
         )
 
         model_result = models[selected_model]
-
         metrics = model_result["metrics"]
 
         # Performance metrics
-
         col1, col2, col3, col4 = st.columns(4)
 
-        col1.metric(
-            "Accuracy",
-            f"{metrics['accuracy']:.2%}"
-        )
+        col1.metric("Accuracy", f"{metrics['accuracy']:.2%}")
+        col2.metric("Precision", f"{metrics['precision']:.2%}")
+        col3.metric("Recall", f"{metrics['recall']:.2%}")
+        col4.metric("F1-score", f"{metrics['f1_score']:.2%}")
 
-        col2.metric(
-            "Precision",
-            f"{metrics['precision']:.2%}"
-        )
-
-        col3.metric(
-            "Recall",
-            f"{metrics['recall']:.2%}"
-        )
-
-        col4.metric(
-            "F1-score",
-            f"{metrics['f1_score']:.2%}"
-        )
-
-        if metrics["roc_auc"] is not None:
-
+        if metrics.get("roc_auc") is not None:
             st.metric(
                 "ROC-AUC",
                 f"{metrics['roc_auc']:.3f}"
             )
-
         else:
-
-            st.caption("ROC-AUC is not available for this evaluation.")
+            st.caption(
+                "ROC-AUC is not available for this evaluation."
+            )
 
         st.divider()
 
         # Confusion matrix
-
         st.subheader("Confusion Matrix")
 
-        confusion_df = pd.DataFrame(
-            metrics["confusion_matrix"],
-            index=["Actual 0", "Actual 1"],
-            columns=["Predicted 0", "Predicted 1"]
-        )
+        confusion_matrix = metrics.get("confusion_matrix")
 
-        fig = px.imshow(
-            confusion_df,
-            text_auto=True,
-            color_continuous_scale="Blues",
-            aspect="auto",
-            title="Actual vs Predicted"
-        )
+        if confusion_matrix is not None:
 
-        st.plotly_chart(
-            fig,
-            use_container_width=True
-        )
+            confusion_df = pd.DataFrame(
+                confusion_matrix,
+                index=["Actual 0", "Actual 1"],
+                columns=["Predicted 0", "Predicted 1"]
+            )
 
-        st.caption(
-            "Class 0 represents the negative class and class 1 "
-            "represents the positive class."
-        )
+            fig = px.imshow(
+                confusion_df,
+                text_auto=True,
+                color_continuous_scale="Blues",
+                aspect="auto",
+                title="Actual vs Predicted"
+            )
+
+            st.plotly_chart(
+                fig,
+                use_container_width=True
+            )
+
+            st.caption(
+                "Class 0 represents the negative class and class 1 "
+                "represents the positive class."
+            )
+
+        else:
+            st.info(
+                "Confusion matrix is not available in the API response."
+            )
 
         st.divider()
 
-        # Test predictions
+        # Customer predictions returned by FastAPI
+        st.subheader("Customer Predictions")
 
-        st.subheader("Test-Set Predictions")
+        prediction_records = model_result.get("predictions", [])
 
-        prediction_df = pd.DataFrame({
+        if prediction_records:
 
-            "Dataset Row": model_result[
-                "actual_values"
-            ].index,
+            prediction_df = pd.DataFrame(prediction_records)
 
-            "Actual": model_result[
-                "actual_values"
-            ].values,
+            st.dataframe(
+                prediction_df,
+                use_container_width=True,
+                hide_index=True
+            )
 
-            "Predicted": model_result[
-                "predictions"
-            ]
+            st.download_button(
+                "Download Customer Predictions",
+                data=prediction_df.to_csv(index=False),
+                file_name=f"{selected_model}_predictions.csv",
+                mime="text/csv"
+            )
 
-        })
-
-        st.dataframe(
-            prediction_df,
-            use_container_width=True,
-            hide_index=True
-        )
+        else:
+            st.info(
+                "Customer predictions are not available for this model."
+            )
 
         st.caption(
             f"Training records: {model_result['training_records']:,} | "
-            f"Testing records: {model_result['testing_records']:,}"
+            f"Testing records: {model_result['testing_records']:,} | "
+            f"Scoring records: {model_result['scoring_records']:,}"
         )
 
     # --------------------------------------------------

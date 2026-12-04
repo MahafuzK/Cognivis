@@ -5,6 +5,7 @@ import plotly.express as px
 
 from src.ml.engine import run_classification
 from src.ml.explainer import generate_shap_explanations
+from src.recommendations.engine import generate_recommendations
 
 
 def render_ml_workspace(cleaned_df):
@@ -132,7 +133,6 @@ def render_ml_workspace(cleaned_df):
 
                 st.session_state["ml_results"] = ml_results
 
-                # Clear old SHAP explanation after retraining
                 st.session_state.pop("shap_results", None)
 
                 st.success(
@@ -182,9 +182,7 @@ def render_ml_workspace(cleaned_df):
             "Model": model_name.replace(
                 "_", " "
             ).title(),
-
             "Test Accuracy": metrics["accuracy"],
-
             "CV Accuracy": cv["accuracy"]["mean"],
             "CV Precision": cv["precision"]["mean"],
             "CV Recall": cv["recall"]["mean"],
@@ -249,13 +247,10 @@ def render_ml_workspace(cleaned_df):
         )
 
         if metrics["roc_auc"] is not None:
-
             st.write(
                 f"ROC-AUC: {metrics['roc_auc']:.3f}"
             )
-
         else:
-
             st.write("ROC-AUC: Not available")
 
         # Confusion matrix
@@ -444,10 +439,8 @@ def render_ml_workspace(cleaned_df):
                 "Calculating feature contributions..."
             ):
 
-                # Get the final model trained on all records
                 final_model = model_result["final_model"]
 
-                # Recover the original input features
                 X = cleaned_df[
                     ml_results["features"]
                 ].copy()
@@ -470,7 +463,10 @@ def render_ml_workspace(cleaned_df):
                 f"Unable to generate SHAP explanation: {error}"
             )
 
-    # Display explanation
+    # --------------------------------------------------
+    # 11. DISPLAY SHAP EXPLANATION
+    # --------------------------------------------------
+
     saved_shap = st.session_state.get("shap_results")
 
     if (
@@ -540,3 +536,78 @@ def render_ml_workspace(cleaned_df):
             fig,
             use_container_width=True
         )
+
+        # --------------------------------------------------
+        # 12. BUSINESS RECOMMENDATIONS
+        # --------------------------------------------------
+
+        st.divider()
+        st.header("Business Recommendations")
+
+        st.write(
+            "Suggested business actions based on the customer's "
+            "prediction and SHAP explanation."
+        )
+
+        customer_data = cleaned_df.loc[
+            selected_customer_index
+        ]
+
+        risk_category = customer_df.loc[
+            selected_customer_index,
+            "risk_category"
+        ]
+
+        recommendations = generate_recommendations(
+            customer_data=customer_data,
+            individual_explanation=individual_df,
+            risk_category=risk_category
+        )
+
+        if recommendations:
+
+            st.caption(
+                "Recommendations are generated from matching "
+                "business rules and features contributing "
+                "positively to the model's churn prediction."
+            )
+
+            for index, recommendation in enumerate(
+                recommendations, start=1
+            ):
+
+                with st.container(border=True):
+
+                    st.markdown(
+                        f"**{index}. {recommendation['category']}**"
+                    )
+
+                    if recommendation["priority"] == "High":
+                        st.error("High Priority")
+                    else:
+                        st.info("Medium Priority")
+
+                    st.write(
+                        recommendation["recommendation"]
+                    )
+
+                    st.caption(
+                        f"Triggering feature: "
+                        f"{recommendation['triggering_feature']}"
+                    )
+
+                    st.caption(
+                        f"Feature value: "
+                        f"{recommendation['feature_value']} | "
+                        f"SHAP value: "
+                        f"{recommendation['shap_value']:.4f}"
+                    )
+
+        else:
+
+            st.info(
+                "No applicable business recommendations were "
+                "identified from the current SHAP explanation. "
+                "This does not necessarily mean the customer "
+                "has no business risks."
+            )

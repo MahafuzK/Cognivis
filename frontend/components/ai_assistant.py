@@ -1,71 +1,12 @@
 
-import hashlib
-
 import pandas as pd
 import streamlit as st
+import requests
 
-from src.assistant.assistant import CognivisAssistant
-
-
-# --------------------------------------------------
-# DATASET SIGNATURE
-# --------------------------------------------------
-
-def get_dataset_signature(dataframe):
-
-    sample = pd.concat([
-        dataframe.head(5),
-        dataframe.tail(5)
-    ])
-
-    sample_hash = hashlib.md5(
-        pd.util.hash_pandas_object(
-            sample,
-            index=True
-        ).values.tobytes()
-    ).hexdigest()
-
-    return (
-        dataframe.shape,
-        tuple(dataframe.columns),
-        sample_hash
-    )
-
-
-# --------------------------------------------------
-# ASSISTANT INITIALIZATION
-# --------------------------------------------------
-
-def initialize_assistant(
-    cleaned_df,
-    ml_results=None,
-    segmentation_results=None
-):
-
-    signature = get_dataset_signature(cleaned_df)
-
-    existing_signature = st.session_state.get(
-        "cognivis_dataset_signature"
-    )
-
-    if (
-        "cognivis_assistant" not in st.session_state
-        or existing_signature != signature
-    ):
-
-        st.session_state["cognivis_assistant"] = (
-            CognivisAssistant(
-                dataframe=cleaned_df,
-                ml_results=ml_results,
-                segmentation_results=segmentation_results
-            )
-        )
-
-        st.session_state["cognivis_dataset_signature"] = signature
-
-        st.session_state["cognivis_last_result"] = None
-
-    return st.session_state["cognivis_assistant"]
+from frontend.utils.api_client import (
+    ask_assistant,
+    reset_assistant
+)
 
 
 # --------------------------------------------------
@@ -84,7 +25,6 @@ def render_chart(data, chart_type="bar"):
         st.info("Insufficient data to create a chart.")
         return
 
-    # Identify numerical columns
     numeric_columns = chart_df.select_dtypes(
         include="number"
     ).columns.tolist()
@@ -93,8 +33,6 @@ def render_chart(data, chart_type="bar"):
         st.info("No numerical values are available for plotting.")
         return
 
-    # Use the first non-numerical column as the category.
-    # If all columns are numerical, use the first column.
     category_columns = [
         col for col in chart_df.columns
         if col not in numeric_columns
@@ -113,7 +51,6 @@ def render_chart(data, chart_type="bar"):
         st.info("No numerical values are available for plotting.")
         return
 
-    # Prepare chart data with categories as the index.
     plot_df = chart_df[
         [category_column] + numeric_columns
     ].copy()
@@ -126,7 +63,6 @@ def render_chart(data, chart_type="bar"):
 
     plot_df = plot_df.set_index(category_column)
 
-    # Render the selected chart
     if chart_type == "line":
 
         st.line_chart(
@@ -239,24 +175,39 @@ def render_ai_assistant(
         st.warning("No valid dataset is available.")
         return
 
-    # Initialize assistant
-    try:
+    # --------------------------------------------------
+    # DATASET SIGNATURE AND SESSION INITIALIZATION
+    # --------------------------------------------------
 
-        assistant = initialize_assistant(
-            cleaned_df=cleaned_df,
-            ml_results=ml_results,
-            segmentation_results=segmentation_results
-        )
+    signature = (
+        cleaned_df.shape,
+        tuple(cleaned_df.columns)
+    )
 
-    except Exception as error:
+    previous_signature = st.session_state.get(
+        "assistant_dataset_signature"
+    )
 
-        st.error(
-            "Unable to initialize the AI Assistant. "
-            "Please check your API configuration."
-        )
+    if previous_signature != signature:
 
-        st.caption(str(error))
-        return
+        st.session_state["assistant_dataset_signature"] = signature
+
+        st.session_state["assistant_chat_history"] = []
+
+        st.session_state["cognivis_last_result"] = None
+
+        st.session_state["assistant_pending_question"] = None
+
+        # Ensure backend starts with a fresh conversation.
+        try:
+            reset_assistant()
+        except requests.exceptions.RequestException as error:
+            st.warning(
+                f"Unable to reset previous assistant session: {error}"
+            )
+
+    if "assistant_chat_history" not in st.session_state:
+        st.session_state["assistant_chat_history"] = []
 
     # --------------------------------------------------
     # DATASET CONTEXT
@@ -309,17 +260,21 @@ def render_ai_assistant(
 
     cols = st.columns(2)
 
-    for index, question in enumerate(suggestions):
+    for index, suggested_question in enumerate(suggestions):
 
         with cols[index % 2]:
 
             if st.button(
-                question,
+                suggested_question,
                 key=f"assistant_suggestion_{index}",
                 use_container_width=True
             ):
 
-                st.session_state["assistant_pending_question"] = question
+                st.session_state[
+                    "assistant_pending_question"
+                ] = suggested_question
+
+                st.rerun()
 
     st.divider()
 
@@ -329,7 +284,7 @@ def render_ai_assistant(
 
     st.markdown("### 💬 Conversation")
 
-    conversation = assistant.conversation_history
+    conversation = st.session_state["assistant_chat_history"]
 
     if not conversation:
 
@@ -367,15 +322,51 @@ def render_ai_assistant(
 
     if question:
 
-        with st.spinner(
-            "Cognivis is analyzing your question..."
-        ):
+        question = question.strip()
+
+        if question:
+
+            # Add the user's message immediately.
+            st.session_state["assistant_chat_history"].append({
+                "role": "user",
+                "content": question
+            })
 
             try:
 
-                response = assistant.ask(question)
+                with st.spinner(
+                    "Cognivis is analyzing your question..."
+                ):
+
+                    response = ask_assistant(question)
+
+                if not isinstance(response, dict):
+                    raise ValueError(
+                        "Invalid response received from the assistant API."
+                    )
+
+                answer = response.get(
+                    "answer",
+                    "No answer was returned."
+                )
+
+                status = response.get("status", "success")
+
+                # Save assistant message.
+                st.session_state["assistant_chat_history"].append({
+                    "role": "assistant",
+                    "content": answer
+                })
 
                 st.session_state["cognivis_last_result"] = response
+
+            except requests.exceptions.RequestException as error:
+
+                st.session_state["cognivis_last_result"] = {
+                    "status": "error",
+                    "answer": "Unable to connect to the Cognivis Assistant API.",
+                    "error": str(error)
+                }
 
             except Exception as error:
 
@@ -385,7 +376,7 @@ def render_ai_assistant(
                     "error": str(error)
                 }
 
-        st.rerun()
+            st.rerun()
 
     # --------------------------------------------------
     # LATEST ANALYSIS RESULT
@@ -397,7 +388,9 @@ def render_ai_assistant(
 
     if last_result:
 
-        if last_result.get("status") == "error":
+        status = last_result.get("status")
+
+        if status == "error":
 
             st.error(
                 last_result.get(
@@ -411,7 +404,7 @@ def render_ai_assistant(
                 with st.expander("Technical details"):
                     st.code(last_result["error"])
 
-        elif last_result.get("status") == "unsupported":
+        elif status == "unsupported":
 
             st.warning(
                 last_result.get(
@@ -438,14 +431,13 @@ def render_ai_assistant(
                     )
 
             analytical_plan = last_result.get(
-                "analytical_plan"
+                "plan",
+                last_result.get("analytical_plan")
             )
 
             if analytical_plan:
 
-                with st.expander(
-                    "View analytical plan"
-                ):
+                with st.expander("View analytical plan"):
 
                     st.json(analytical_plan)
 
@@ -460,8 +452,24 @@ def render_ai_assistant(
         type="secondary"
     ):
 
-        assistant.reset_conversation()
+        try:
 
-        st.session_state["cognivis_last_result"] = None
+            with st.spinner("Resetting conversation..."):
 
-        st.rerun()
+                reset_assistant()
+
+            st.session_state["assistant_chat_history"] = []
+
+            st.session_state["cognivis_last_result"] = None
+
+            st.session_state["assistant_pending_question"] = None
+
+            st.success("Conversation cleared successfully!")
+
+            st.rerun()
+
+        except requests.exceptions.RequestException as error:
+
+            st.error(
+                f"Unable to reset conversation: {error}"
+            )
